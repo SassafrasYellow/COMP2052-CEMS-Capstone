@@ -1,112 +1,111 @@
 # Campus Events Management System (CEMS)
 
-CEMS is a server-rendered ASP.NET Core MVC/Razor application with Identity,
-EF Core, SQL Server, project-owned CSS, and an xUnit test project.
+CEMS is a server-rendered ASP.NET Core MVC/Razor web app. It uses Identity for
+accounts, EF Core with SQL Server for data, its own CSS, and an xUnit test project.
 
 ## Repository layout
 
 - `COMP2052 CEMS Capstone.slnx`: solution file
-- `src/CampusEvents/`: MVC application
-- `tests/CampusEvents.Tests/`: relational and authenticated HTTP tests
-- `docs/Project1-Traceability.md`: requirements and acceptance record
-- `docs/Production-Readiness.md`: operational controls and decisions
-- `docs/Operations-SOP.md`: deployment procedure and release record
-- `docs/Recovery-and-Incident-Response.md`: outage runbook and incident playbook
-- `.github/workflows/cems-ci.yml`: GitHub Actions build, test and Release package
+- `src/CampusEvents/`: the web app
+- `tests/CampusEvents.Tests/`: database and HTTP tests
+- `docs/Project1-Traceability.md`: requirements and test evidence
 
-## Prerequisites and Development configuration
+## Prerequisites and Development setup
 
-| Item | Version used |
-| --- | --- |
-| .NET SDK | 10.0.405 (`dotnet --info`) |
-| Target framework | `net10.0` |
-| EF Core packages | 10.0.13 (Identity 10.0.16) |
-| EF Core tools | 10.0.13 (`dotnet ef --version`, pinned in `dotnet-tools.json`) |
-| SQL Server | SQL Server 2025 Express LocalDB 17.0.1000.7, instance `(localdb)\MSSQLLocalDB` |
+- .NET SDK: 10.0.405
+- Target framework: `net10.0`
+- EF Core tools: 10.0.13
+- SQL Server: SQL Server 2025 Express LocalDB (17.0.1000.7)
 
-If LocalDB reports that the automatic instance is not created, run once:
+The app reads its database connection and the two starting accounts (Organizer
+and Administrator) from user secrets, as set up in Lesson 4. From
+`src/CampusEvents`, set them with your own values:
 
 ```cmd
-sqllocaldb create MSSQLLocalDB -s
+cd src\CampusEvents
+dotnet user-secrets set "ConnectionStrings:DefaultConnection" "<connection string>"
+dotnet user-secrets set "SeedAccounts:Organizer:Email" "<organizer email>"
+dotnet user-secrets set "SeedAccounts:Organizer:Password" "<organizer password>"
+dotnet user-secrets set "SeedAccounts:Administrator:Email" "<administrator email>"
+dotnet user-secrets set "SeedAccounts:Administrator:Password" "<administrator password>"
+cd ..\..
 ```
 
-From the solution root, restore the pinned EF tool:
+Point the connection at a separate Development database, never a live one.
+
+## Database and app
+
+From the solution folder:
 
 ```cmd
-dotnet tool restore
+cd src\CampusEvents
+dotnet ef migrations list
+dotnet ef database update
+dotnet run
 ```
 
-Configure Development secrets (from the solution root). Use your own values; never commit them:
+Stop the app with Ctrl+C, then go back to the solution folder:
 
 ```cmd
-dotnet user-secrets set "ConnectionStrings:DefaultConnection" "Server=(localdb)\MSSQLLocalDB;Database=CampusEventsDb;Trusted_Connection=True;MultipleActiveResultSets=true" --project src\CampusEvents
-dotnet user-secrets set "SeedAccounts:Organizer:Email" "<organizer email>" --project src\CampusEvents
-dotnet user-secrets set "SeedAccounts:Organizer:Password" "<organizer password>" --project src\CampusEvents
-dotnet user-secrets set "SeedAccounts:Administrator:Email" "<administrator email>" --project src\CampusEvents
-dotnet user-secrets set "SeedAccounts:Administrator:Password" "<administrator password>" --project src\CampusEvents
+cd ..\..
 ```
 
-Passwords need at least 8 characters with an uppercase letter, a lowercase letter and a digit. Seed accounts and sample Events are only created when running in Development.
+Open the URL printed by the application and select Events.
 
-## Database and application
-
-From the solution root, in the terminal:
-
-```cmd
-dotnet ef migrations list --project src\CampusEvents --startup-project src\CampusEvents -- --environment Development
-dotnet ef database update --project src\CampusEvents --startup-project src\CampusEvents -- --environment Development
-dotnet build
-dotnet run --project src/CampusEvents
-```
-
-Open `http://localhost:5082` and select Events. Stop the application with Ctrl+C.
-
-To use HTTPS instead, trust the development certificate once, then use the `https` profile:
+If you want to use HTTPS run:
 
 ```cmd
 dotnet dev-certs https --trust
+```
+
+once, from then on only this:
+
+```cmd
 dotnet run --project src/CampusEvents --launch-profile https
 ```
 
-## Automated tests
+## Tests
 
-From the solution root, run:
+From the solution folder:
 
 ```cmd
-dotnet test
+dotnet test .\tests\CampusEvents.Tests\CampusEvents.Tests.csproj
 ```
 
-The tests create and delete their own GUID-named LocalDB databases. Never point them at the Development or a deployed database. Expected result: 79 passed.
+## Roles, errors and quality checks
 
-## Roles, error handling, and quality checks
+Anyone who registers an account is a Participant. Organizer and Administrator
+access is given by an Administrator (or by the Development setup). The server checks
+the user's role and the security token on every protected action. If something
+unexpected breaks outside Development, users see a plain error page. See the
+traceability record for the browser, accessibility, security, concurrency and
+speed checks.
 
-Participant access follows account registration; Organizer and Administrator
-privileges are assigned through protected administrative/development workflows.
-Protected actions enforce server authorization and anti-forgery. The shared Error
-page handles unexpected non-Development failures. Login and account creation
-allow 5 POSTs per minute per address; more return HTTP 429.
-Follow the project traceability record for browser, accessibility, security,
-concurrency, and performance checks.
+Browsers: checked in a Chromium-based desktop browser, at desktop and 375 px phone
+widths. A second desktop browser has not been checked yet.
 
-Supported browsers: current Chromium-based browsers were used for all checks; a
-second desktop browser is still to be checked (see `docs/Project1-Traceability.md`).
-The last-seat rule is checked by the automated test
-`CompetingRequests_ForLastSeat_OnlyOnePersists`; the two-session SQL lock demo
-from Lesson 7 has not been run.
+Last-seat checks (two people trying to take the last place):
 
-If a restore or build reports a package vulnerability, inspect the advisory,
-update the affected direct dependency to a compatible patched version, then
-rebuild and retest:
+1. Automated: the test `CompetingRequests_ForLastSeat_OnlyOnePersists` sends two
+   registrations for one remaining place. One succeeds and the other is told it's full.
+2. Manual SQL lock check (Lesson 7): in one SQL session, run `BEGIN TRANSACTION` and
+   `SELECT [Id], [Capacity] FROM [Events] WITH (UPDLOCK, HOLDLOCK) WHERE [Id] = <id>`.
+   Register for that Event in a browser and see it wait. Run `COMMIT TRANSACTION` in
+   the same session, then check the result and the count. Only use a throwaway
+   database. Not done yet.
+
+If dependency restore reports a vulnerability, inspect the package advisory. Update the affected direct dependency to a compatible patched version, then rebuild and retest.
 
 ```cmd
-dotnet package list --project src\CampusEvents\CampusEvents.csproj --vulnerable --include-transitive
+dotnet package update --vulnerable --project src/CampusEvents
 ```
 
 ## Release and deployment
 
-Publish with Release configuration and record the source commit, artifact checksum,
-test results, and required host settings in `docs/Project1-Traceability.md`.
-The steps are in `docs/Operations-SOP.md`; outages and incidents are in
-`docs/Recovery-and-Incident-Response.md`; open operational decisions are in
-`docs/Production-Readiness.md`.
-Lesson 10 covers the approved host, schema migration, deployment and live verification.
+Build a Release version and record the commit, the package checksum, the test
+results and the settings the host needs in `docs/Project1-Traceability.md`.
+Lesson 10 covers the host, the database update, deployment and checking the live site.
+
+- [Production readiness](docs/Production-Readiness.md)
+- [Operations SOP (release steps)](docs/Operations-SOP.md)
+- [Recovery and incident response](docs/Recovery-and-Incident-Response.md)
