@@ -47,3 +47,41 @@ Stop the release if any answer is "no":
 | CI run | NOT EXECUTED (repository not on GitHub yet) |
 | Target host | Pending (Lesson 10) |
 | Go / no-go | Not taken; no deployment in Lesson 9 |
+
+## Lesson 10: deploying to MonsterASP.NET
+
+The host is MonsterASP.NET (site `site116911`, `https://cems-sassaafras.runasp.net`) with a MonsterASP.NET SQL Server 2025 database. Lesson 10's Azure App Service steps are replaced by the steps below.
+
+### One-time setup (done in Lesson 10)
+
+1. In the MonsterASP.NET control panel, create the website (empty, "My own application"), turn on WebDeploy under Deploy > Visual Studio access, download the publish profile, and turn on HTTPS.
+2. Create an MSSQL database (SQL Server 2025, collation `SQL_Latin1_General_CP1_CI_AS`) and turn on remote access under Users and remote.
+3. Review the idempotent migration script, then apply the migrations from a developer machine with the live connection string set for that terminal only (commands in `README.md`). Clear the setting and close the terminal afterwards.
+4. Load the starting data: run the app once locally in Development with its connection pointed at the live database. This creates the roles, the Organizer and Administrator accounts, the categories and the sample events. Change the seeded passwords on the live site afterwards (`OPS-SEED`).
+5. Add the GitHub repository secrets `PRODUCTION_CONNECTION_STRING`, `MSDEPLOY_USER` and `MSDEPLOY_PASSWORD`.
+
+### Each release
+
+1. Merge the reviewed change into `main` and push. CEMS CD starts by itself (or use Run workflow).
+2. The CI job must pass: build, all tests, publish and SHA-256.
+3. The deploy job checks the SHA-256, uploads with Web Deploy (`-enableRule:AppOffline` takes the site offline during the copy) and loads `/Events`.
+4. If the change includes a migration, apply it before step 1 (see `README.md`).
+5. Smoke-test the live site: catalog, Details, sign-in, register and cancel, Organizer events, admin pages.
+
+If a deploy fails, re-run the last green CEMS CD run, or follow `docs/Recovery-and-Incident-Response.md`.
+
+## Release record (Lesson 10)
+
+| Item | Lesson 10 value |
+| --- | --- |
+| Source | `main` at `2d6c9f4fa9c23180bd6eed18fa68286a116bf01e` (Lesson 10: Align CI and CD workflows with lesson); earlier CD run at `bae2206c2aedc1d578f7eedc911954ba8ea713c0` |
+| SDK / target | .NET SDK 10.0.x on GitHub Actions `windows-2025`, `net10.0` |
+| Package | `cems-release.zip`, built by CEMS CI and uploaded as artifact `cems-release-<commit>` |
+| SHA-256 | Recorded in `cems-release.sha256` and in the CEMS CI run summary; checked again by the deploy job before upload |
+| Tests | Full test project passed in CEMS CI (results artifact `cems-test-results-<run id>`) |
+| Migrations | `InitialCemsCatalog`, `AddIdentityAuthentication`, `AddParticipantRegistrations`, `EnforceCategoryNameUniqueness`, applied to the live database before the first deploy |
+| CI run | CEMS CI passed |
+| CD run | CEMS CD passed (CI job and deploy job) for `bae2206` and `2d6c9f4` |
+| Target host | MonsterASP.NET, `https://cems-sassaafras.runasp.net` (HTTPS on) |
+| Smoke test | Catalog with sample events, Details 404 for an unknown event, generic 500 error page, signed-out `/Admin` to Login, Participant register/sign-in, register and cancel, Organizer create, edit, publish and cancel, foreign Organizer 404, Admin Cancel and role grant, search and paging, second desktop browser: all as expected |
+| Go / no-go | Go. Open items: one SQL login for migrations and runtime (`OPS-SQL`); seeded accounts use Development passwords (`OPS-SEED`) |

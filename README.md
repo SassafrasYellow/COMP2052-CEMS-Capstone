@@ -3,12 +3,26 @@
 CEMS is a server-rendered ASP.NET Core MVC/Razor web app. It uses Identity for
 accounts, EF Core with SQL Server for data, its own CSS, and an xUnit test project.
 
+Live site: https://cems-sassaafras.runasp.net
+
+## Clone and build
+
+```cmd
+git clone https://github.com/SassafrasYellow/COMP2052-CEMS-Capstone.git
+cd COMP2052-CEMS-Capstone
+dotnet restore "COMP2052 CEMS Capstone.slnx"
+dotnet build "COMP2052 CEMS Capstone.slnx"
+```
+
+Then set up user secrets and the database as described below.
+
 ## Repository layout
 
 - `COMP2052 CEMS Capstone.slnx`: solution file
 - `src/CampusEvents/`: the web app
 - `tests/CampusEvents.Tests/`: database and HTTP tests
-- `docs/Project1-Traceability.md`: requirements and test evidence
+- `.github/workflows/`: CI (`cems-ci.yml`) and deployment (`cems-cd.yml`)
+- `docs/Project1-Traceability.md` and `RTM.MD`: requirements and test evidence
 
 ## Prerequisites and Development setup
 
@@ -82,7 +96,7 @@ traceability record for the browser, accessibility, security, concurrency and
 speed checks.
 
 Browsers: checked in a Chromium-based desktop browser, at desktop and 375 px phone
-widths. A second desktop browser has not been checked yet.
+widths. In Lesson 10 the live site was also checked in a second desktop browser.
 
 Last-seat checks (two people trying to take the last place):
 
@@ -102,9 +116,37 @@ dotnet package update --vulnerable --project src/CampusEvents
 
 ## Release and deployment
 
-Build a Release version and record the commit, the package checksum, the test
-results and the settings the host needs in `docs/Project1-Traceability.md`.
-Lesson 10 covers the host, the database update, deployment and checking the live site.
+The live site runs on MonsterASP.NET at https://cems-sassaafras.runasp.net, with a
+MonsterASP.NET SQL Server database. (Lesson 10 targets Azure App Service; the Azure
+for Students subscription had no App Service quota, so the host was changed.)
+
+**Continuous integration:** `.github/workflows/cems-ci.yml` runs on pull requests
+to `main` and by hand. It builds Release, runs the tests on SQL Server LocalDB,
+publishes the app, and uploads `cems-release.zip` with its SHA-256.
+
+**Continuous deployment:** `.github/workflows/cems-cd.yml` runs on every push to
+`main` and by hand. It runs CI first, downloads that exact ZIP, checks its SHA-256,
+uploads it to MonsterASP.NET with Web Deploy, then loads `/Events` on the live site.
+It needs three repository secrets (Settings > Secrets and variables > Actions):
+
+- `PRODUCTION_CONNECTION_STRING`: the live database connection string
+- `MSDEPLOY_USER` and `MSDEPLOY_PASSWORD`: the Web Deploy login from the
+  MonsterASP.NET publish profile
+
+**Database changes (migrations):** the deploy does not change the database. Before
+deploying code that adds a migration, review the script, then apply it to the live
+database from the solution folder. Put the live connection string in the
+environment for that one terminal only, and clear it afterwards:
+
+```cmd
+dotnet ef migrations script --idempotent --project .\src\CampusEvents --startup-project .\src\CampusEvents -o .\artifacts\cems-idempotent.sql
+set "ConnectionStrings__DefaultConnection=<live connection string>"
+dotnet ef database update --project .\src\CampusEvents --startup-project .\src\CampusEvents -- --environment Production
+set ConnectionStrings__DefaultConnection=
+```
+
+Never commit a connection string or a password. Release records and test results
+are kept in `docs/Project1-Traceability.md` and `RTM.MD`.
 
 - [Production readiness](docs/Production-Readiness.md)
 - [Operations SOP (release steps)](docs/Operations-SOP.md)
