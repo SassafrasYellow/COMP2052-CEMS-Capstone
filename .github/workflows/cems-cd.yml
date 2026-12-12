@@ -1,32 +1,47 @@
+# CEMS Lesson 10: gated CI followed by Web Deploy to MonsterASP.NET.
+# Lesson reference deploys to Azure App Service; host changed to MonsterASP.NET.
 name: CEMS CD
 
 on:
   push:
-    branches: [ main ]
+    branches: [main]
   workflow_dispatch:
-
-concurrency:
-  group: production-deploy
-  cancel-in-progress: false
 
 permissions:
   contents: read
 
 jobs:
+  ci:
+    uses: ./.github/workflows/cems-ci.yml
+    permissions:
+      contents: read
+
   deploy:
+    name: Deploy tested Release ZIP
+    needs: ci
+    if: github.ref == 'refs/heads/main'
     runs-on: windows-latest
-
+    timeout-minutes: 20
+    permissions:
+      contents: read
     steps:
-      - name: Check out code
-        uses: actions/checkout@v4
-
-      - name: Set up .NET 10
-        uses: actions/setup-dotnet@v4
+      - name: Download exactly the artifact produced by CI
+        uses: actions/download-artifact@v4
         with:
-          dotnet-version: '10.0.x'
+          name: cems-release-${{ github.sha }}
+          path: deploy_package
 
-      - name: Publish release build
-        run: dotnet publish .\src\CampusEvents\CampusEvents.csproj -c Release -o .\publish
+      - name: Verify Release ZIP checksum
+        shell: bash
+        run: |
+          set -euo pipefail
+          expected=$(tr -d '\r\n' < deploy_package/cems-release.sha256)
+          actual=$(sha256sum deploy_package/cems-release.zip | cut -d ' ' -f 1)
+          [[ "${expected,,}" == "$actual" ]]
+
+      - name: Unpack the tested ZIP
+        shell: pwsh
+        run: Expand-Archive -Path .\deploy_package\cems-release.zip -DestinationPath .\deploy_site -Force
 
       - name: Add production settings from secret
         shell: pwsh
@@ -34,7 +49,7 @@ jobs:
           CONN: ${{ secrets.PRODUCTION_CONNECTION_STRING }}
         run: |
           $settings = @{ ConnectionStrings = @{ DefaultConnection = $env:CONN } } | ConvertTo-Json
-          Set-Content -Path .\publish\appsettings.Production.json -Value $settings -Encoding utf8
+          Set-Content -Path .\deploy_site\appsettings.Production.json -Value $settings -Encoding utf8
 
       - name: Install Web Deploy if missing
         shell: pwsh
@@ -43,7 +58,7 @@ jobs:
             choco install webdeploy -y --no-progress
           }
 
-      - name: Deploy to MonsterASP
+      - name: Deploy the tested files to MonsterASP.NET
         shell: cmd
         env:
           DEPLOY_USER: ${{ secrets.MSDEPLOY_USER }}
@@ -51,7 +66,18 @@ jobs:
         run: >
           "C:\Program Files\IIS\Microsoft Web Deploy V3\msdeploy.exe"
           -verb:sync
-          -source:contentPath="%GITHUB_WORKSPACE%\publish"
+          -source:contentPath="%GITHUB_WORKSPACE%\deploy_site"
           -dest:contentPath="site116911",computerName="https://site116911.siteasp.net:8172/msdeploy.axd?site=site116911",userName="%DEPLOY_USER%",password="%DEPLOY_PASSWORD%",authType="Basic"
           -allowUntrusted
           -enableRule:AppOffline
+
+      - name: Verify live HTTPS catalog responds successfully
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl --fail --show-error --silent --location \
+            --retry 8 --retry-delay 10 --retry-connrefused --max-time 35 \
+            "https://cems-sassaafras.runasp.net/Events" \
+            --output /dev/null
+          echo "Live deployed URL: https://cems-sassaafras.runasp.net" >> "$GITHUB_STEP_SUMMARY"
+          echo "Deployed commit: $GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
